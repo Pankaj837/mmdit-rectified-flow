@@ -2,7 +2,7 @@
 
 A from-scratch implementation of an SD3-style **MMDiT** (Multi-Modal
 Diffusion Transformer) trained with **Rectified Flow**, built to
-understand — not just call — the training recipe behind modern
+understand, not just call, the training recipe behind modern
 text-to-image diffusion transformers (Stable Diffusion 3, Flux).
 
 Every module below is written from scratch (structurally referencing
@@ -20,7 +20,7 @@ decisions below.
 - Correct classifier-free guidance implementation, both at training time
   (learned null embedding + caption dropout) and inference time (Euler
   CFG sampler).
-- The ability to diagnose _why_ a model's outputs look weak — distinguishing
+- The ability to diagnose _why_ a model's outputs look weak, distinguishing
   a broken-conditioning bug from an undertrained-but-correct model using a
   quantitative test, not just eyeballing images.
 
@@ -31,11 +31,11 @@ feed a from-scratch MMDiT: image and text tokens each get their own
 QKV/MLP/AdaLN weights (two full transformer streams), concatenated for
 one joint self-attention op per block, then split back apart. Unlike
 plain cross-attention conditioning, text tokens are updated at every
-layer — SD3's claimed improvement over earlier DiT-style designs.
+layer, SD3's claimed improvement over earlier DiT-style designs.
 
 Rectified Flow trains the model to predict a constant velocity field
 along the straight line between noise and data (`z_1 - z_0`), rather
-than DDPM's noise-schedule/epsilon-prediction setup — fewer sampling
+than DDPM's noise-schedule/epsilon-prediction setup, fewer sampling
 steps needed since the learned path is already close to straight.
 
 ## Files
@@ -62,7 +62,7 @@ python data_cache.py --out cache --image_size 256
 # 2. Sanity check the model before burning GPU hours
 python model.py
 
-# 3. Train (resumes automatically if killed — checkpoint saved every ckpt_every steps)
+# 3. Train (resumes automatically if killed - checkpoint saved every ckpt_every steps)
 python train.py --cache_dir cache --out_dir run1 --batch_size 128 --steps 180000
 python train.py --cache_dir cache --out_dir run1 --resume run1/ckpt.pt --steps 180000
 
@@ -82,12 +82,12 @@ smoothly, 0.139 → 0.103, no instability.
 ![cfg=5 sample grid](eval/cfg_5.png)
 
 CLIP-score (image↔caption alignment): **0.223 mean** over 41 held-out
-captions — below the 0.28–0.35 range typical of well-aligned generations.
+captions - below the 0.28–0.35 range typical of well-aligned generations.
 CFG sweep (w=1→7) shows little visual divergence, which would normally
 suggest broken conditioning. The diagnostic in `diagnose_conditioning.py`
 rules that out directly: text-vs-null velocity divergence is **30–72%**
 depending on sampling timestep, meaning the model substantially uses the
-caption — it just hasn't learned to convert that signal into resolved
+caption - it just hasn't learned to convert that signal into resolved
 visual structure at this scale (~65M params, ~820 training images, 20k
 steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
 
@@ -97,10 +97,10 @@ steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
   straight line between noise and data; the model predicts constant
   velocity `z_1 - z_0` along that line.
 - **MMDiT vs cross-attention conditioning**: text tokens are not
-  frozen/read-only — each block updates both streams via one joint
+  frozen/read-only - each block updates both streams via one joint
   attention op with separate QKV/MLP/AdaLN weights per modality.
 - **AdaLN-Zero**: every block's modulation MLP is zero-initialized, so
-  each block starts as an identity function on its residual branch —
+  each block starts as an identity function on its residual branch -
   what makes 12+ layer transformers like this trainable without careful
   warmup schedules.
 - **CFG training**: a learned "null" text embedding (not just zeros) is
@@ -108,10 +108,10 @@ steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
   classifier-free guidance at inference via extrapolation away from the
   null-conditioned prediction.
 - **Why cache VAE/CLIP outputs**: both are frozen, so their outputs never
-  change — caching turns each training step into a fast tensor load
+  change - caching turns each training step into a fast tensor load
   instead of a VAE forward pass. Caveat: `data_cache.py` samples the VAE
   latent distribution once and caches that sample, so every epoch sees
-  the identical latent (not a fresh draw from the distribution) — worth
+  the identical latent (not a fresh draw from the distribution) - worth
   knowing if the model overfits on a small dataset like this one.
 
 ## Params / scale
@@ -123,7 +123,7 @@ Default config (hidden_size=384, depth=12, heads=6) → 65.1M params.
 
 - Cache `latent_dist.mean()` instead of `.sample()`, or re-cache with a
   fresh seed periodically, for latent-level augmentation on a small dataset.
-- Train past 20k steps — the loss curve was still decreasing with no
+- Train past 20k steps - the loss curve was still decreasing with no
   sign of plateau at cutoff.
 - Try a larger/more diverse dataset; ~820 images is the binding constraint
   identified by the results, not the architecture or training loop.
