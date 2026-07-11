@@ -9,7 +9,7 @@ Every module below is written from scratch (structurally referencing
 `cloneofsimo/minRF`) so each line is one I can explain, not just import.
 
 **Status: trained end-to-end, evaluated, results analyzed and documented
-in [RESULTS.md](RESULTS.md).** Trained on free-tier Kaggle (single T4,
+in [RESULTS.md](Result.md).** Trained on free-tier Kaggle (single T4,
 ~9h session limit), which shaped several of the design and scale
 decisions below.
 
@@ -89,7 +89,7 @@ rules that out directly: text-vs-null velocity divergence is **30–72%**
 depending on sampling timestep, meaning the model substantially uses the
 caption - it just hasn't learned to convert that signal into resolved
 visual structure at this scale (~65M params, ~820 training images, 20k
-steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
+steps). Full reasoning and numbers in **[RESULTS.md](Result.md)**.
 
 ## Design notes
 
