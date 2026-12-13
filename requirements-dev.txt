@@ -1,2 +1,2 @@
 pytest>=8.0
-ruff>=0.5
+ruff==0.17.7  # pinned: CI runs `ruff format --check`, whose output can change between releases
