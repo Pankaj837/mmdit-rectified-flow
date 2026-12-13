@@ -1,8 +1,8 @@
 torch>=2.1
-torchvision
+torchvision>=0.16
 diffusers>=0.27
 transformers>=4.38
-datasets
-accelerate
-wandb
-Pillow
+datasets>=2.16
+accelerate>=0.26  # optional: faster from_pretrained loading in diffusers/transformers
+wandb>=0.16       # optional: pass --no_wandb to train.py to skip it
+Pillow>=10.0
