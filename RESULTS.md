@@ -47,7 +47,8 @@ reference, well-aligned text-to-image output typically scores 0.28–0.35;
 this sits in weak/inconsistent-alignment territory.
 
 **Text-conditioning strength diagnostic**
-(`diagnose_conditioning.py`): measures
+(`diagnose_conditioning.py`, run in the original Kaggle session; the
+script is not committed to this repository yet): measures
 `‖v_cond − v_uncond‖ / ‖v_cond‖` — how much the predicted velocity
 actually depends on the caption vs. the learned null embedding, at three
 points in the denoising trajectory.

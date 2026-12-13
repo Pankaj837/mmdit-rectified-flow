@@ -1,5 +1,6 @@
 # Text-Conditioned Latent MMDiT + Rectified Flow (Pokémon Captions)
 
+![CI](https://github.com/Pankaj837/mmdit-rectified-flow/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-from%20scratch-EE4C2C?logo=pytorch&logoColor=white)
 ![Diffusers](https://img.shields.io/badge/HF-diffusers%20%7C%20transformers-FFD21E?logo=huggingface&logoColor=black)
@@ -45,16 +46,21 @@ steps needed since the learned path is already close to straight.
 
 ## Files
 
-| file                       | purpose                                                                      |
-| -------------------------- | ---------------------------------------------------------------------------- |
-| `data_cache.py`            | one-time: VAE-encode images, CLIP-encode captions, cache to `.pt`            |
-| `dataset.py`               | loads cached tensors, handles caption dropout for CFG training               |
-| `model.py`                 | MMDiT: dual-stream image/text blocks, joint attention, AdaLN-Zero            |
-| `rf.py`                    | rectified flow loss + Euler CFG sampler                                      |
-| `train.py`                 | training loop: bf16, EMA, grad accum, checkpoint/resume, W&B                 |
-| `sample_eval.py`           | CFG-scale sweep grids + CLIP-score (mean/median/min/max)                     |
-| `diagnose_conditioning.py` | quantifies how much predicted velocity depends on text vs. null conditioning |
-| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                    |
+| file                       | purpose                                                                  |
+| -------------------------- | ------------------------------------------------------------------------ |
+| `data_cache.py`            | one-time: VAE-encode images, CLIP-encode captions, cache to `.pt`        |
+| `dataset.py`               | loads cached tensors, flags samples for caption dropout (CFG training)   |
+| `model.py`                 | MMDiT: dual-stream image/text blocks, joint attention, AdaLN-Zero        |
+| `rf.py`                    | rectified flow loss + Euler CFG sampler                                  |
+| `train.py`                 | training loop: bf16, EMA, grad accum, checkpoint/resume, W&B             |
+| `sample_eval.py`           | CFG-scale sweep grids + CLIP-score (mean/median/min/max)                 |
+| `tests/`                   | fast CPU-only pytest suite (tiny configs, random tensors, no downloads)  |
+| `eval/`                    | loss curve and CFG-sweep grids from the reported run                     |
+| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                |
+
+`diagnose_conditioning.py`, the script behind the text-vs-null velocity
+diagnostic in the results, is not committed to this repository yet; the
+numbers quoted below come from the original run.
 
 ## Run order
 
@@ -67,16 +73,54 @@ python data_cache.py --out cache --image_size 256
 # 2. Sanity check the model before burning GPU hours
 python model.py
 
-# 3. Train (resumes automatically if killed - checkpoint saved every ckpt_every steps)
-python train.py --cache_dir cache --out_dir run1 --batch_size 128 --steps 180000
-python train.py --cache_dir cache --out_dir run1 --resume run1/ckpt.pt --steps 180000
+# 3. Train. A checkpoint (model, EMA, optimizer, LR schedule, step) is written
+#    to run1/ckpt.pt every --ckpt_every steps. --resume starts fresh if the file
+#    does not exist yet, so the same command works for every Kaggle session.
+python train.py --cache_dir cache --out_dir run1 --batch_size 128 --steps 180000 --resume run1/ckpt.pt
 
-# 4. CFG sweep + CLIP-score eval
+# 4. CFG sweep (eval/cfg_<w>.png) + CLIP-score eval
 python sample_eval.py --ckpt run1/ckpt.pt --cache_dir cache --out_dir eval
-
-# 5. Quantify text-conditioning strength (does the model actually use the caption?)
-python diagnose_conditioning.py --ckpt run1/ckpt.pt --cache_dir cache
 ```
+
+The run reported below used `--batch_size 64` and stopped at 20,000 steps
+(see [RESULTS.md](RESULTS.md)). Useful extra flags: `--seed` (all three
+scripts), `--no_wandb` / `--num_workers` / `--grad_accum` (`train.py`),
+`--cfg_scales` / `--clip_cfg_scale` / `--num_steps` (`sample_eval.py`);
+run any script with `--help` for the full list.
+
+`data_cache.py` expects a Hugging Face dataset with an `image` column and a
+`text` (or `caption`) column. If `lambdalabs/pokemon-blip-captions` is no
+longer available on the Hub, pass a mirror with the same columns via
+`--dataset`.
+
+### Changes since the reported run
+
+The numbers and images in this README and RESULTS.md come from the original
+Kaggle run. The code has since been fixed and made reproducible, so a re-run
+will not match them bit for bit:
+
+- resuming now restores the LR scheduler (the original run re-did the
+  1,000-step warmup after each resume) and no longer repeats the
+  checkpoint's last step;
+- all scripts are seeded (`--seed`, default 0); the CFG sweep now uses the
+  same captions (distinct, no repeats) and the same starting noise for every
+  guidance scale, so the grids differ only by `w`;
+- `sample_eval.py` now prints median/min/max as well as the mean CLIP-score.
+
+## Tests
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check . && ruff format --check .
+pytest -q   # CPU only, about a minute, no dataset or model downloads
+```
+
+The suite checks the 65.1M parameter count, AdaLN-Zero identity init, patch
+ordering, text padding masks, null-embedding caption dropout, the RF
+interpolation and velocity target, Euler/CFG integration on analytic
+velocity fields, checkpoint resume (step, LR schedule, seeding) and the
+caching/eval helpers with fake VAE/CLIP stand-ins.
 
 ## Results (summary)
 
@@ -89,7 +133,8 @@ smoothly, 0.139 → 0.103, no instability.
 CLIP-score (image↔caption alignment): **0.223 mean** over 41 held-out
 captions - below the 0.28–0.35 range typical of well-aligned generations.
 CFG sweep (w=1→7) shows little visual divergence, which would normally
-suggest broken conditioning. The diagnostic in `diagnose_conditioning.py`
+suggest broken conditioning. A text-vs-null velocity diagnostic
+(`diagnose_conditioning.py` in the original run, not yet in this repo)
 rules that out directly: text-vs-null velocity divergence is **30–72%**
 depending on sampling timestep, meaning the model substantially uses the
 caption - it just hasn't learned to convert that signal into resolved
