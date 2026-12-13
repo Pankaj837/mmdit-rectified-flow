@@ -14,6 +14,7 @@ Sampling integrates the learned velocity field from t=0 (noise) to t=1
 (data) with a simple Euler solver. Because the training trajectories are
 straight lines, RF needs far fewer sampling steps than a typical DDPM.
 """
+
 import torch
 
 
@@ -33,9 +34,18 @@ def rf_loss(model, z_1, text_seq, text_pooled, attn_mask, drop_mask=None):
 
 @torch.no_grad()
 def euler_sample(
-    model, shape, text_seq, text_pooled, attn_mask,
-    null_text_seq=None, null_text_pooled=None, null_attn_mask=None,
-    num_steps=30, cfg_scale=5.0, device="cuda", generator=None,
+    model,
+    shape,
+    text_seq,
+    text_pooled,
+    attn_mask,
+    null_text_seq=None,
+    null_text_pooled=None,
+    null_attn_mask=None,
+    num_steps=30,
+    cfg_scale=5.0,
+    device="cuda",
+    generator=None,
 ):
     """
     Integrates dz/dt = v(z, t) from t=0 (pure noise) to t=1 (data) with a

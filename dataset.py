@@ -8,17 +8,20 @@ We implement this here by swapping in a learned "null" embedding at
 __getitem__ time (see model.py NULL_TEXT handling) — simplest is to just
 return a flag and let the collate / train loop swap in null_text_seq.
 """
+
 import torch
 from torch.utils.data import Dataset
 
 
 class LatentCaptionDataset(Dataset):
+    """Cached (latent, CLIP text) pairs from data_cache.py, with a per-sample caption-dropout flag."""
+
     def __init__(self, cache_path: str, caption_dropout: float = 0.1):
-        data = torch.load(cache_path, map_location="cpu")
-        self.latents = data["latents"]          # (N,4,32,32)
-        self.text_seq = data["text_seq"]         # (N,77,768)
-        self.text_pooled = data["text_pooled"]    # (N,768)
-        self.attn_mask = data["attn_mask"]        # (N,77)
+        data = torch.load(cache_path, map_location="cpu", weights_only=True)
+        self.latents = data["latents"]  # (N,4,32,32)
+        self.text_seq = data["text_seq"]  # (N,77,768)
+        self.text_pooled = data["text_pooled"]  # (N,768)
+        self.attn_mask = data["attn_mask"]  # (N,77)
         self.captions = data["captions"]
         self.caption_dropout = caption_dropout
 
@@ -35,5 +38,5 @@ class LatentCaptionDataset(Dataset):
             "text_seq": self.text_seq[idx],
             "text_pooled": self.text_pooled[idx],
             "attn_mask": self.attn_mask[idx],
-            "drop_text": drop,  # bool; train.py zeroes conditioning when True
+            "drop_text": drop,  # bool; MMDiT.forward swaps in the learned null text when True
         }

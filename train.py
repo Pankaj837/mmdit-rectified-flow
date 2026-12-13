@@ -3,8 +3,8 @@ Training loop for the MMDiT + Rectified Flow model.
 
 Kaggle-specific engineering baked in (per the shared checklist):
   - checkpoint every `ckpt_every` steps to a single rolling file, storing
-    model + optimizer + EMA + step count, so a killed session resumes
-    exactly where it left off (`--resume path/to/ckpt.pt`)
+    model + optimizer + LR scheduler + EMA + step count, so a killed session
+    resumes exactly where it left off (`--resume path/to/ckpt.pt`)
   - EMA weights maintained alongside raw weights; sampling always uses EMA
   - bf16 autocast + optional gradient accumulation for larger effective batch
   - W&B logging of loss curve + periodic sample grids
@@ -13,48 +13,73 @@ Usage:
     python train.py --cache_dir /kaggle/working/cache \
         --out_dir /kaggle/working/run1 --batch_size 128 --steps 180000
 """
+
 import argparse
 import copy
 import os
 import time
 
 import torch
-import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from dataset import LatentCaptionDataset
 from model import MMDiT, count_params
-from rf import rf_loss, euler_sample
+from rf import euler_sample, rf_loss
+
+LOG_EVERY = 50
 
 
 def update_ema(ema_model, model, decay=0.9999):
+    """In-place EMA update: ema = decay * ema + (1 - decay) * model."""
     with torch.no_grad():
         ema_params = dict(ema_model.named_parameters())
         for name, p in model.named_parameters():
             ema_params[name].mul_(decay).add_(p.data, alpha=1 - decay)
 
 
-def save_ckpt(path, model, ema_model, optimizer, step, args):
-    torch.save({
-        "model": model.state_dict(),
-        "ema": ema_model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "step": step,
-        "args": vars(args),
-    }, path + ".tmp")
+def warmup_lambda(warmup_steps):
+    """Linear LR warmup over `warmup_steps`, then constant."""
+
+    def lr_lambda(step):
+        if step < warmup_steps:
+            return step / max(1, warmup_steps)
+        return 1.0  # constant after warmup; simplest robust choice for short RF runs
+
+    return lr_lambda
+
+
+def save_ckpt(path, model, ema_model, optimizer, scheduler, step, args):
+    """Atomically write a resumable checkpoint.
+
+    `step` is the number of optimizer steps already completed, i.e. the step
+    index training should continue from.
+    """
+    torch.save(
+        {
+            "model": model.state_dict(),
+            "ema": ema_model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "step": step,
+            "args": vars(args),
+        },
+        path + ".tmp",
+    )
     os.replace(path + ".tmp", path)  # atomic write, avoids corrupt ckpt on kill
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def build_parser():
+    ap = argparse.ArgumentParser(description="Train an MMDiT with rectified flow on cached latents.")
     ap.add_argument("--cache_dir", default="/kaggle/working/cache")
     ap.add_argument("--out_dir", default="/kaggle/working/run1")
-    ap.add_argument("--resume", default=None)
+    ap.add_argument(
+        "--resume", default=None, help="checkpoint to resume from; ignored (fresh start) if the file does not exist yet"
+    )
     ap.add_argument("--batch_size", type=int, default=128)
     ap.add_argument("--grad_accum", type=int, default=1)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--weight_decay", type=float, default=0.0)
-    ap.add_argument("--steps", type=int, default=180_000)
+    ap.add_argument("--steps", type=int, default=180_000, help="total optimizer steps (including resumed ones)")
     ap.add_argument("--warmup_steps", type=int, default=1000)
     ap.add_argument("--ema_decay", type=float, default=0.9999)
     ap.add_argument("--caption_dropout", type=float, default=0.1)
@@ -63,61 +88,76 @@ def main():
     ap.add_argument("--hidden_size", type=int, default=384)
     ap.add_argument("--depth", type=int, default=12)
     ap.add_argument("--num_heads", type=int, default=6)
+    ap.add_argument("--num_workers", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--wandb_project", default="mmdit-rf-pokemon")
     ap.add_argument("--no_wandb", action="store_true")
-    args = ap.parse_args()
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
 
     os.makedirs(args.out_dir, exist_ok=True)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    torch.manual_seed(args.seed)  # seeds CPU + all GPUs (init, noise, t, shuffling, caption dropout)
 
-    train_ds = LatentCaptionDataset(
-        os.path.join(args.cache_dir, "train.pt"), caption_dropout=args.caption_dropout
-    )
+    train_ds = LatentCaptionDataset(os.path.join(args.cache_dir, "train.pt"), caption_dropout=args.caption_dropout)
     train_loader = DataLoader(
-        train_ds, batch_size=args.batch_size, shuffle=True,
-        num_workers=4, drop_last=True, pin_memory=True, persistent_workers=True,
+        train_ds,
+        batch_size=args.batch_size,
+        shuffle=True,
+        num_workers=args.num_workers,
+        drop_last=True,
+        pin_memory=device == "cuda",
+        persistent_workers=args.num_workers > 0,
     )
 
     model = MMDiT(hidden_size=args.hidden_size, depth=args.depth, num_heads=args.num_heads).to(device)
-    ema_model = copy.deepcopy(model).to(device)
+    ema_model = copy.deepcopy(model).to(device).eval()
     for p in ema_model.parameters():
         p.requires_grad_(False)
     print(f"MMDiT params: {count_params(model) / 1e6:.1f}M")
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-
-    def lr_lambda(step):
-        if step < args.warmup_steps:
-            return step / max(1, args.warmup_steps)
-        return 1.0  # constant after warmup; simplest robust choice for short RF runs
-
-    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, warmup_lambda(args.warmup_steps))
 
     start_step = 0
     if args.resume and os.path.exists(args.resume):
-        ckpt = torch.load(args.resume, map_location=device)
+        ckpt = torch.load(args.resume, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model"])
         ema_model.load_state_dict(ckpt["ema"])
         optimizer.load_state_dict(ckpt["optimizer"])
         start_step = ckpt["step"]
+        if "scheduler" in ckpt:
+            scheduler.load_state_dict(ckpt["scheduler"])
+        else:
+            # Checkpoints written before the scheduler was saved: fast-forward it
+            # so warmup is not repeated after every resume.
+            scheduler.last_epoch = start_step
+            for group, base_lr in zip(optimizer.param_groups, scheduler.base_lrs):
+                group["lr"] = base_lr * scheduler.lr_lambdas[0](start_step)
         print(f"Resumed from {args.resume} at step {start_step}")
+    elif args.resume:
+        print(f"No checkpoint at {args.resume} yet, starting from scratch")
 
     use_wandb = not args.no_wandb
     if use_wandb:
         import wandb
+
         wandb.init(project=args.wandb_project, config=vars(args), resume="allow")
 
     def cycle(loader):
         while True:
-            for batch in loader:
-                yield batch
+            yield from loader
 
     data_iter = cycle(train_loader)
     ckpt_path = os.path.join(args.out_dir, "ckpt.pt")
+    autocast_device = "cuda" if device == "cuda" else "cpu"
 
     model.train()
     t0 = time.time()
-    running_loss = 0.0
+    running_loss, steps_since_log = 0.0, 0
     for step in range(start_step, args.steps):
         optimizer.zero_grad(set_to_none=True)
         step_loss = 0.0
@@ -129,7 +169,7 @@ def main():
             attn_mask = batch["attn_mask"].to(device, non_blocking=True)
             drop_mask = batch["drop_text"].to(device, non_blocking=True)
 
-            with torch.autocast(device_type="cuda" if device == "cuda" else "cpu", dtype=torch.bfloat16):
+            with torch.autocast(device_type=autocast_device, dtype=torch.bfloat16):
                 loss = rf_loss(model, latents, text_seq, text_pooled, attn_mask, drop_mask)
                 loss = loss / args.grad_accum
 
@@ -142,27 +182,25 @@ def main():
         update_ema(ema_model, model, decay=args.ema_decay)
 
         running_loss += step_loss
-        if step % 50 == 0:
-            avg_loss = running_loss / (50 if step > start_step else 1)
-            running_loss = 0.0
+        steps_since_log += 1
+        if step % LOG_EVERY == 0:
+            avg_loss = running_loss / steps_since_log
+            running_loss, steps_since_log = 0.0, 0
             elapsed = time.time() - t0
-            print(f"step {step} | loss {avg_loss:.4f} | {elapsed:.1f}s elapsed | lr {scheduler.get_last_lr()[0]:.2e}")
+            lr = scheduler.get_last_lr()[0]
+            print(f"step {step} | loss {avg_loss:.4f} | {elapsed:.1f}s elapsed | lr {lr:.2e}")
             if use_wandb:
-                wandb.log({"loss": avg_loss, "lr": scheduler.get_last_lr()[0], "step": step})
+                wandb.log({"loss": avg_loss, "lr": lr, "step": step})
 
         if step > start_step and step % args.ckpt_every == 0:
-            save_ckpt(ckpt_path, model, ema_model, optimizer, step, args)
+            save_ckpt(ckpt_path, model, ema_model, optimizer, scheduler, step + 1, args)
             print(f"  saved checkpoint at step {step}")
 
-        if step > start_step and step % args.sample_every == 0:
-            model.eval()
+        if use_wandb and step > start_step and step % args.sample_every == 0:
             grid = quick_sample_grid(ema_model, train_ds, device, n=4)
-            model.train()
-            if use_wandb:
-                import wandb as _wandb
-                wandb.log({"samples": _wandb.Image(grid), "step": step})
+            wandb.log({"samples": wandb.Image(grid), "step": step})
 
-    save_ckpt(ckpt_path, model, ema_model, optimizer, args.steps, args)
+    save_ckpt(ckpt_path, model, ema_model, optimizer, scheduler, max(args.steps, start_step), args)
     print("Training complete, final checkpoint saved.")
 
 
@@ -173,19 +211,28 @@ def quick_sample_grid(ema_model, dataset, device, n=4, num_steps=30, cfg_scale=5
     while training runs. Returns an image tensor for W&B logging."""
     import torchvision.utils as vutils
 
-    idx = torch.randint(0, len(dataset), (n,))
-    text_seq = torch.stack([dataset[i]["text_seq"] for i in idx]).to(device)
-    text_pooled = torch.stack([dataset[i]["text_pooled"] for i in idx]).to(device)
-    attn_mask = torch.stack([dataset[i]["attn_mask"] for i in idx]).to(device)
+    idx = torch.randperm(len(dataset))[:n].tolist()
+    text_seq = dataset.text_seq[idx].to(device)
+    text_pooled = dataset.text_pooled[idx].to(device)
+    attn_mask = dataset.attn_mask[idx].to(device)
 
+    n = len(idx)
     null_seq = ema_model.null_text_seq.expand(n, -1, -1)
     null_pooled = ema_model.null_text_pooled.expand(n, -1)
     null_mask = torch.ones_like(attn_mask)
 
     z = euler_sample(
-        ema_model, (n, 4, 32, 32), text_seq, text_pooled, attn_mask,
-        null_seq, null_pooled, null_mask,
-        num_steps=num_steps, cfg_scale=cfg_scale, device=device,
+        ema_model,
+        (n, 4, 32, 32),
+        text_seq,
+        text_pooled,
+        attn_mask,
+        null_seq,
+        null_pooled,
+        null_mask,
+        num_steps=num_steps,
+        cfg_scale=cfg_scale,
+        device=device,
     )
     # NOTE: this returns raw latents; decode_latents() in sample_eval.py
     # runs the VAE decoder for actual viewable images. Kept separate here

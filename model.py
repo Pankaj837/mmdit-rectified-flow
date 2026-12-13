@@ -14,9 +14,10 @@ DiT-with-cross-attention:
 
 Conditioning: timestep embedding + pooled CLIP text embedding are summed
 into one vector `c`, which drives AdaLN-Zero modulation in both streams
-(so v-prediction/velocity output is conditioned on class + noise level
+(so the velocity output is conditioned on the caption + noise level
 exactly as in SD3/Flux).
 """
+
 import math
 
 import torch
@@ -25,6 +26,7 @@ import torch.nn.functional as F
 
 
 def modulate(x, shift, scale):
+    """AdaLN modulation: per-sample shift/scale (B, D) broadcast over tokens of x (B, N, D)."""
     return x * (1 + scale.unsqueeze(1)) + shift.unsqueeze(1)
 
 
@@ -43,9 +45,7 @@ class TimestepEmbedder(nn.Module):
     @staticmethod
     def timestep_embedding(t, dim, max_period=10000):
         half = dim // 2
-        freqs = torch.exp(
-            -math.log(max_period) * torch.arange(half, device=t.device).float() / half
-        )
+        freqs = torch.exp(-math.log(max_period) * torch.arange(half, device=t.device).float() / half)
         args = t[:, None].float() * freqs[None]
         emb = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
         if dim % 2:
@@ -68,7 +68,7 @@ def get_2d_sincos_pos_embed(hidden_size, grid_size):
 
     def embed_1d(dim, pos):
         omega = torch.arange(dim // 2, dtype=torch.float32) / (dim / 2.0)
-        omega = 1.0 / (10000 ** omega)
+        omega = 1.0 / (10000**omega)
         pos = pos.reshape(-1)
         out = pos[:, None] * omega[None, :]
         return torch.cat([torch.sin(out), torch.cos(out)], dim=1)
@@ -79,6 +79,8 @@ def get_2d_sincos_pos_embed(hidden_size, grid_size):
 
 
 class PatchEmbed(nn.Module):
+    """Non-overlapping p x p patches -> tokens, plus fixed 2D sin-cos positions."""
+
     def __init__(self, in_channels, patch_size, hidden_size, grid_size):
         super().__init__()
         self.patch_size = patch_size
@@ -87,12 +89,14 @@ class PatchEmbed(nn.Module):
         self.register_buffer("pos_embed", pos.unsqueeze(0), persistent=False)  # (1,N,hidden)
 
     def forward(self, x):
-        x = self.proj(x)                       # (B, hidden, H/p, W/p)
-        x = x.flatten(2).transpose(1, 2)         # (B, N, hidden)
+        x = self.proj(x)  # (B, hidden, H/p, W/p)
+        x = x.flatten(2).transpose(1, 2)  # (B, N, hidden)
         return x + self.pos_embed
 
 
 class Mlp(nn.Module):
+    """Transformer feed-forward: Linear -> GELU(tanh) -> Linear."""
+
     def __init__(self, hidden_size, mlp_ratio=4.0):
         super().__init__()
         inner = int(hidden_size * mlp_ratio)
@@ -151,7 +155,7 @@ class MMDiTBlock(nn.Module):
         q_i, k_i, v_i = self._qkv(img_mod, self.qkv_img, B, N_img)
         q_t, k_t, v_t = self._qkv(txt_mod, self.qkv_txt, B, N_txt)
 
-        q = torch.cat([q_i, q_t], dim=2)   # (B, heads, N_img+N_txt, head_dim)
+        q = torch.cat([q_i, q_t], dim=2)  # (B, heads, N_img+N_txt, head_dim)
         k = torch.cat([k_i, k_t], dim=2)
         v = torch.cat([v_i, v_t], dim=2)
 
@@ -193,6 +197,8 @@ class FinalLayer(nn.Module):
 
 
 class MMDiT(nn.Module):
+    """Latent MMDiT: patchified image stream + CLIP text stream, joint attention, velocity output."""
+
     def __init__(
         self,
         in_channels=4,
@@ -223,12 +229,11 @@ class MMDiT(nn.Module):
         self.null_text_seq = nn.Parameter(torch.zeros(1, max_text_tokens, text_dim))
         self.null_text_pooled = nn.Parameter(torch.zeros(1, text_dim))
 
-        self.blocks = nn.ModuleList([
-            MMDiTBlock(hidden_size, num_heads, mlp_ratio) for _ in range(depth)
-        ])
+        self.blocks = nn.ModuleList([MMDiTBlock(hidden_size, num_heads, mlp_ratio) for _ in range(depth)])
         self.final_layer = FinalLayer(hidden_size, patch_size, self.out_channels)
 
     def unpatchify(self, x):
+        """(B, N_img, p*p*C) patch tokens -> (B, C, H, W) latent."""
         B, N, _ = x.shape
         p, g, c = self.patch_size, self.grid_size, self.out_channels
         x = x.reshape(B, g, g, p, p, c)
@@ -248,17 +253,13 @@ class MMDiT(nn.Module):
         if drop_mask is not None:
             drop_mask = drop_mask.view(B, 1, 1)
             text_seq = torch.where(drop_mask, self.null_text_seq.expand(B, -1, -1), text_seq)
-            text_pooled = torch.where(
-                drop_mask.view(B, 1), self.null_text_pooled.expand(B, -1), text_pooled
-            )
-            attn_mask = torch.where(
-                drop_mask.view(B, 1) > 0, torch.ones_like(attn_mask), attn_mask
-            )
+            text_pooled = torch.where(drop_mask.view(B, 1), self.null_text_pooled.expand(B, -1), text_pooled)
+            attn_mask = torch.where(drop_mask.view(B, 1) > 0, torch.ones_like(attn_mask), attn_mask)
 
-        img = self.patch_embed(latents)                          # (B, N_img, hidden)
-        txt = self.text_proj(text_seq) + self.text_pos_embed        # (B, 77, hidden)
+        img = self.patch_embed(latents)  # (B, N_img, hidden)
+        txt = self.text_proj(text_seq) + self.text_pos_embed  # (B, 77, hidden)
 
-        c = self.t_embedder(t) + self.pooled_proj(text_pooled)     # (B, hidden)
+        c = self.t_embedder(t) + self.pooled_proj(text_pooled)  # (B, hidden)
 
         N_img = img.shape[1]
         img_mask = torch.ones(B, N_img, device=latents.device, dtype=attn_mask.dtype)
@@ -267,11 +268,12 @@ class MMDiT(nn.Module):
         for block in self.blocks:
             img, txt = block(img, txt, c, key_padding_mask)
 
-        out = self.final_layer(img, c)      # (B, N_img, patch*patch*C)
-        return self.unpatchify(out)          # (B, 4, 32, 32) predicted velocity
+        out = self.final_layer(img, c)  # (B, N_img, patch*patch*C)
+        return self.unpatchify(out)  # (B, 4, 32, 32) predicted velocity
 
 
 def count_params(model):
+    """Total number of parameters (trainable or not)."""
     return sum(p.numel() for p in model.parameters())
 
 
