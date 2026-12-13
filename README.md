@@ -1,5 +1,10 @@
 # Text-Conditioned Latent MMDiT + Rectified Flow (Pokémon Captions)
 
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-from%20scratch-EE4C2C?logo=pytorch&logoColor=white)
+![Diffusers](https://img.shields.io/badge/HF-diffusers%20%7C%20transformers-FFD21E?logo=huggingface&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-green)
+
 A from-scratch implementation of an SD3-style **MMDiT** (Multi-Modal
 Diffusion Transformer) trained with **Rectified Flow**, built to
 understand, not just call, the training recipe behind modern
@@ -9,7 +14,7 @@ Every module below is written from scratch (structurally referencing
 `cloneofsimo/minRF`) so each line is one I can explain, not just import.
 
 **Status: trained end-to-end, evaluated, results analyzed and documented
-in [RESULTS.md](Result.md).** Trained on free-tier Kaggle (single T4,
+in [RESULTS.md](RESULTS.md).** Trained on free-tier Kaggle (single T4,
 ~9h session limit), which shaped several of the design and scale
 decisions below.
 
@@ -49,12 +54,12 @@ steps needed since the learned path is already close to straight.
 | `train.py`                 | training loop: bf16, EMA, grad accum, checkpoint/resume, W&B                 |
 | `sample_eval.py`           | CFG-scale sweep grids + CLIP-score (mean/median/min/max)                     |
 | `diagnose_conditioning.py` | quantifies how much predicted velocity depends on text vs. null conditioning |
-| `RESULTS.md`               | full write-up: numbers, images, and honest interpretation                    |
+| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                    |
 
 ## Run order
 
 ```bash
-pip install torch torchvision diffusers transformers datasets wandb accelerate
+pip install -r requirements.txt
 
 # 1. Cache latents + text embeddings (~30-60 min, one time)
 python data_cache.py --out cache --image_size 256
@@ -89,7 +94,7 @@ rules that out directly: text-vs-null velocity divergence is **30–72%**
 depending on sampling timestep, meaning the model substantially uses the
 caption - it just hasn't learned to convert that signal into resolved
 visual structure at this scale (~65M params, ~820 training images, 20k
-steps). Full reasoning and numbers in **[RESULTS.md](Result.md)**.
+steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
 
 ## Design notes
 
@@ -128,6 +133,10 @@ Default config (hidden_size=384, depth=12, heads=6) → 65.1M params.
 - Try a larger/more diverse dataset; ~820 images is the binding constraint
   identified by the results, not the architecture or training loop.
 
-## Final
+## One-line summary
 
 > Built a text-conditioned latent Diffusion Transformer (MMDiT architecture) trained with Rectified Flow, mirroring the SD3/Flux training recipe, using a frozen VAE for latent compression to fit large-scale training under constrained compute.
+
+## License
+
+[MIT](LICENSE)

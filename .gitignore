@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.python-version
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data, checkpoints and run outputs (download or regenerate instead of committing)
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+wandb/
+runs/
+mlruns/
+outputs/
+checkpoints/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+cache/
+run*/
