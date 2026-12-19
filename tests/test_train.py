@@ -100,3 +100,9 @@ def test_quick_sample_grid(random_tiny_model, cache_dir):
     ds = LatentCaptionDataset(str(cache_dir / "train.pt"), caption_dropout=0.0)
     grid = train.quick_sample_grid(random_tiny_model, ds, "cpu", n=2, num_steps=2)
     assert grid.shape[0] == 3 and torch.isfinite(grid).all()
+
+
+def test_ema_decay_warmup():
+    assert train.ema_decay_at(0, 0.9999, warmup=False) == 0.9999
+    assert train.ema_decay_at(0, 0.9999, warmup=True) == 0.1
+    assert train.ema_decay_at(10**7, 0.9999, warmup=True) == 0.9999

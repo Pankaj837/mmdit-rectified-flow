@@ -37,6 +37,15 @@ def update_ema(ema_model, model, decay=0.9999):
             ema_params[name].mul_(decay).add_(p.data, alpha=1 - decay)
 
 
+def ema_decay_at(step, max_decay, warmup):
+    """Constant decay, or with warmup min(max_decay, (1 + step) / (10 + step)).
+
+    Without warmup a decay of 0.9999 keeps 0.9999 ** 20000 ~ 13.5% of the random initial weights in the
+    EMA model after 20k steps, and sampling and evaluation always use the EMA model.
+    """
+    return min(max_decay, (1 + step) / (10 + step)) if warmup else max_decay
+
+
 def warmup_lambda(warmup_steps):
     """Linear LR warmup over `warmup_steps`, then constant."""
 
@@ -82,6 +91,11 @@ def build_parser():
     ap.add_argument("--steps", type=int, default=180_000, help="total optimizer steps (including resumed ones)")
     ap.add_argument("--warmup_steps", type=int, default=1000)
     ap.add_argument("--ema_decay", type=float, default=0.9999)
+    ap.add_argument(
+        "--ema_warmup",
+        action="store_true",
+        help="ramp the EMA decay up from 0 (recommended for short runs; the reported run did not use it)",
+    )
     ap.add_argument("--caption_dropout", type=float, default=0.1)
     ap.add_argument("--ckpt_every", type=int, default=1500)
     ap.add_argument("--sample_every", type=int, default=2000)
@@ -179,7 +193,7 @@ def main(argv=None):
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
         scheduler.step()
-        update_ema(ema_model, model, decay=args.ema_decay)
+        update_ema(ema_model, model, decay=ema_decay_at(step, args.ema_decay, args.ema_warmup))
 
         running_loss += step_loss
         steps_since_log += 1
