@@ -26,9 +26,9 @@ decisions below.
 - Correct classifier-free guidance implementation, both at training time
   (learned null embedding + caption dropout) and inference time (Euler
   CFG sampler).
-- The ability to diagnose _why_ a model's outputs look weak, distinguishing
-  a broken-conditioning bug from an undertrained-but-correct model using a
-  quantitative test, not just eyeballing images.
+- The ability to diagnose _why_ a model's outputs look the way they do:
+  quantitative tests that separate broken conditioning, too little data and
+  memorised training images, not just eyeballing samples.
 
 ## Architecture
 
@@ -53,14 +53,12 @@ steps needed since the learned path is already close to straight.
 | `model.py`                 | MMDiT: dual-stream image/text blocks, joint attention, AdaLN-Zero        |
 | `rf.py`                    | rectified flow loss + Euler CFG sampler                                  |
 | `train.py`                 | training loop: bf16, EMA, grad accum, checkpoint/resume, W&B             |
-| `sample_eval.py`           | CFG-scale sweep grids + CLIP-score (mean/median/min/max)                 |
+| `sample_eval.py`           | CFG-scale sweep grids + CLIP-score, also without captions seen in training |
+| `diagnose_conditioning.py` | how much the predicted velocity depends on the caption                   |
+| `check_memorization.py`    | are samples new, or copies of training images?                           |
 | `tests/`                   | fast CPU-only pytest suite (tiny configs, random tensors, no downloads)  |
-| `eval/`                    | loss curve and CFG-sweep grids from the reported run                     |
+| `eval/`                    | loss curve and CFG-sweep grids (original run; `retrained/` for the new one) |
 | [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                |
-
-`diagnose_conditioning.py`, the script behind the text-vs-null velocity
-diagnostic in the results, is not committed to this repository yet; the
-numbers quoted below come from the original run.
 
 ## Run order
 
@@ -80,24 +78,33 @@ python train.py --cache_dir cache --out_dir run1 --batch_size 128 --steps 180000
 
 # 4. CFG sweep (eval/cfg_<w>.png) + CLIP-score eval
 python sample_eval.py --ckpt run1/ckpt.pt --cache_dir cache --out_dir eval
+
+# 5. Does the model use the caption? Does it copy training images?
+python diagnose_conditioning.py --ckpt run1/ckpt.pt --cache_dir cache
+python check_memorization.py --ckpt run1/ckpt.pt --cache_dir cache
 ```
 
-The run reported below used `--batch_size 64` and stopped at 20,000 steps
-(see [RESULTS.md](RESULTS.md)). Useful extra flags: `--seed` (all three
+Both runs in [RESULTS.md](RESULTS.md) used an effective batch of 64 and 20,000
+steps. The retrained one, on a 6 GB GPU:
+
+```bash
+python data_cache.py --dataset reach-vb/pokemon-blip-captions --out cache
+python train.py --cache_dir cache --out_dir run1 --resume run1/ckpt.pt --batch_size 32 --grad_accum 2 \
+    --steps 20000 --ema_warmup --no_wandb --num_workers 0
+```
+
+Useful extra flags: `--seed` (all three
 scripts), `--no_wandb` / `--num_workers` / `--grad_accum` (`train.py`),
 `--cfg_scales` / `--clip_cfg_scale` / `--num_steps` (`sample_eval.py`);
 run any script with `--help` for the full list.
 
 `data_cache.py` expects a Hugging Face dataset with an `image` column and a
-`text` (or `caption`) column. If `lambdalabs/pokemon-blip-captions` is no
-longer available on the Hub, pass a mirror with the same columns via
-`--dataset`.
+`text` (or `caption`) column. The default, `lambdalabs/pokemon-blip-captions`,
+is no longer public, so pass a mirror with the same columns via `--dataset`.
 
-### Changes since the reported run
+### Changes since the original run
 
-The numbers and images in this README and RESULTS.md come from the original
-Kaggle run. The code has since been fixed and made reproducible, so a re-run
-will not match them bit for bit:
+The code was fixed and made reproducible after the original Kaggle run:
 
 - resuming now restores the LR scheduler (the original run re-did the
   1,000-step warmup after each resume) and no longer repeats the
@@ -105,7 +112,10 @@ will not match them bit for bit:
 - all scripts are seeded (`--seed`, default 0); the CFG sweep now uses the
   same captions (distinct, no repeats) and the same starting noise for every
   guidance scale, so the grids differ only by `w`;
-- `sample_eval.py` now prints median/min/max as well as the mean CLIP-score.
+- `--ema_warmup` was added: with a constant decay of 0.9999, about 13% of the
+  EMA weights are still the random initialization after 20,000 steps;
+- `sample_eval.py` now prints median/min/max as well as the mean CLIP-score,
+  and the score without captions that also appear in training.
 
 ## Tests
 
@@ -124,22 +134,28 @@ caching/eval helpers with fake VAE/CLIP stand-ins.
 
 ## Results (summary)
 
-Trained 20,000 steps on a single free-tier Kaggle T4. Loss converged
-smoothly, 0.139 → 0.103, no instability.
+The model was retrained with the fixed code, for the same 20,000 steps and
+batch size as the original Kaggle run:
 
-![loss curve](eval/loss_curve.png)
-![cfg=5 sample grid](eval/cfg_5.png)
+| | Original run | Retrained |
+| --- | ---: | ---: |
+| CLIP-score, 41 validation captions | 0.223 | **0.256** |
+| CLIP-score, the 35 captions not seen in training | not measured | **0.253** |
 
-CLIP-score (image↔caption alignment): **0.223 mean** over 41 held-out
-captions - below the 0.28–0.35 range typical of well-aligned generations.
-CFG sweep (w=1→7) shows little visual divergence, which would normally
-suggest broken conditioning. A text-vs-null velocity diagnostic
-(`diagnose_conditioning.py` in the original run, not yet in this repo)
-rules that out directly: text-vs-null velocity divergence is **30–72%**
-depending on sampling timestep, meaning the model substantially uses the
-caption - it just hasn't learned to convert that signal into resolved
-visual structure at this scale (~65M params, ~820 training images, 20k
-steps). Full reasoning and numbers in **[RESULTS.md](RESULTS.md)**.
+![retrained samples, cfg=5](eval/retrained/cfg_5.png)
+
+- **Better aligned with the caption, still not good.** Samples for new
+  captions have the right colours and clean outlines but no clear subject.
+  Well-aligned models score 0.28-0.35.
+- **It memorises.** Six validation captions also occur word for word in the
+  training set, and for all six the model reproduces the training image almost
+  exactly. For the 35 new captions it produced no such copies. (Two near-copies
+  are left out of the grid above.)
+- **The caption is used.** Replacing it with the null caption changes the
+  predicted velocity by 37-102%, depending on the timestep, so weak images come
+  from too little data (about 800 images), not from broken conditioning.
+
+Full numbers, protocol, and the original run: **[RESULTS.md](RESULTS.md)**.
 
 ## Design notes
 
@@ -173,10 +189,9 @@ Default config (hidden_size=384, depth=12, heads=6) → 65.1M params.
 
 - Cache `latent_dist.mean()` instead of `.sample()`, or re-cache with a
   fresh seed periodically, for latent-level augmentation on a small dataset.
-- Train past 20k steps - the loss curve was still decreasing with no
-  sign of plateau at cutoff.
-- Try a larger/more diverse dataset; ~820 images is the binding constraint
-  identified by the results, not the architecture or training loop.
+- Use a larger, more diverse dataset. About 800 images is the binding
+  constraint: more steps on the same images would mostly add memorisation.
+- Split train and validation by caption as well as by image.
 
 ## One-line summary
 

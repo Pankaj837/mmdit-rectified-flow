@@ -94,11 +94,13 @@ def summarize_scores(scores):
 
 
 @torch.no_grad()
-def clip_score(model, vae, val_ds, device, num_steps=30, cfg_scale=5.0, n_eval=200, batch_size=16, seed=0):
+def clip_score(model, vae, val_ds, device, num_steps=30, cfg_scale=5.0, n_eval=200, batch_size=16, seed=0, seen=None):
     """CLIP cosine similarity between generated images and their held-out
     captions — standard proxy for text-image alignment when the held-out
     set (41 captions here) is far too small for a stable FID.
-    Returns mean/median/min/max over the evaluated captions."""
+    Returns mean/median/min/max over the evaluated captions. `seen` (one bool per caption of val_ds) marks captions
+    that also appear in training; the score is then also reported without them, because the model may have
+    memorised those images."""
     clip = CLIPModel.from_pretrained(CLIP_SCORE_ID).to(device).eval()
     processor = CLIPProcessor.from_pretrained(CLIP_SCORE_ID)
 
@@ -150,12 +152,19 @@ def clip_score(model, vae, val_ds, device, num_steps=30, cfg_scale=5.0, n_eval=2
         batch_scores = (img_emb * txt_emb).sum(-1)  # cosine sim, diagonal pairs
         scores.append(batch_scores.cpu())
 
-    stats = summarize_scores(torch.cat(scores))
+    scores = torch.cat(scores)
+    stats = summarize_scores(scores)
     print(
         f"CLIP-score over {n_eval} held-out captions (cosine sim, higher=better): "
         f"mean {stats['mean']:.4f} | median {stats['median']:.4f} | "
         f"min {stats['min']:.4f} | max {stats['max']:.4f}"
     )
+    if seen is not None:
+        new = ~torch.tensor([seen[i] for i in idx])
+        for name, keep in (("new captions only", new), ("captions also in training", ~new)):
+            if keep.any():
+                part = summarize_scores(scores[keep])
+                print(f"  {name} ({int(keep.sum())}): mean {part['mean']:.4f} | median {part['median']:.4f}")
     return stats
 
 
@@ -181,7 +190,15 @@ def main(argv=None):
     cfg_sweep(model, vae, val_ds, device, args.out_dir, num_steps=args.num_steps, cfg_scales=cfg_scales, seed=args.seed)
 
     print(f"Computing CLIP-score at cfg={args.clip_cfg_scale:g}...")
-    clip_score(model, vae, val_ds, device, num_steps=args.num_steps, cfg_scale=args.clip_cfg_scale, seed=args.seed)
+    seen = None
+    train_path = os.path.join(args.cache_dir, "train.pt")
+    if os.path.exists(train_path):
+        from check_memorization import seen_captions
+
+        seen = seen_captions(val_ds.captions, torch.load(train_path, map_location="cpu", weights_only=True)["captions"])
+    clip_score(
+        model, vae, val_ds, device, num_steps=args.num_steps, cfg_scale=args.clip_cfg_scale, seed=args.seed, seen=seen
+    )
 
 
 if __name__ == "__main__":
