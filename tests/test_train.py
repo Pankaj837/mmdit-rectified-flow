@@ -68,6 +68,20 @@ def test_train_then_resume_continues_exactly(cache_dir, tmp_path):
     assert ckpt["optimizer"]["param_groups"][0]["lr"] == pytest.approx(1e-3 * 5 / 10)
 
 
+def test_resume_does_not_replay_the_first_session(cache_dir, tmp_path, monkeypatch):
+    seen, rf_loss = [], train.rf_loss
+
+    def spy(model, latents, *rest):
+        seen.append(latents.flatten(1).sum(1).tolist())  # which samples, in which order
+        return rf_loss(model, latents, *rest)
+
+    monkeypatch.setattr(train, "rf_loss", spy)
+    out = tmp_path / "run"
+    train.main(_cli(cache_dir, out, 2))
+    train.main(_cli(cache_dir, out, 4, "--resume", str(out / "ckpt.pt")))
+    assert len(seen) == 4 and seen[:2] != seen[2:]
+
+
 def test_resume_from_checkpoint_without_scheduler_state(cache_dir, tmp_path):
     out = tmp_path / "run"
     train.main(_cli(cache_dir, out, 6))
