@@ -112,6 +112,8 @@ The code was fixed and made reproducible after the original Kaggle run:
 - all scripts are seeded (`--seed`, default 0); the CFG sweep now uses the
   same captions (distinct, no repeats) and the same starting noise for every
   guidance scale, so the grids differ only by `w`;
+- a resume reseeds with `--seed` plus the checkpoint step, so a resumed
+  session does not replay the first session's batches, noise and timesteps;
 - `--ema_warmup` was added: with a constant decay of 0.9999, about 13% of the
   EMA weights are still the random initialization after 20,000 steps;
 - `sample_eval.py` now prints median/min/max as well as the mean CLIP-score,

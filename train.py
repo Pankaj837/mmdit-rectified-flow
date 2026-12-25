@@ -4,7 +4,8 @@ Training loop for the MMDiT + Rectified Flow model.
 Kaggle-specific engineering baked in (per the shared checklist):
   - checkpoint every `ckpt_every` steps to a single rolling file, storing
     model + optimizer + LR scheduler + EMA + step count, so a killed session
-    resumes exactly where it left off (`--resume path/to/ckpt.pt`)
+    resumes where it left off (`--resume path/to/ckpt.pt`), reseeded so it
+    does not replay the first session's batches
   - EMA weights maintained alongside raw weights; sampling always uses EMA
   - bf16 autocast + optional gradient accumulation for larger effective batch
   - W&B logging of loss curve + periodic sample grids
@@ -151,6 +152,8 @@ def main(argv=None):
             scheduler.last_epoch = start_step
             for group, base_lr in zip(optimizer.param_groups, scheduler.base_lrs):
                 group["lr"] = base_lr * scheduler.lr_lambdas[0](start_step)
+        # Reseed per resume: the seed alone would replay the first session's shuffling, noise, t and caption dropout.
+        torch.manual_seed(args.seed + start_step)
         print(f"Resumed from {args.resume} at step {start_step}")
     elif args.resume:
         print(f"No checkpoint at {args.resume} yet, starting from scratch")
