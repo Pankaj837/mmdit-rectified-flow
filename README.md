@@ -41,8 +41,8 @@ layer, SD3's claimed improvement over earlier DiT-style designs.
 
 Rectified Flow trains the model to predict a constant velocity field
 along the straight line between noise and data (`z_1 - z_0`), rather
-than DDPM's noise-schedule/epsilon-prediction setup, fewer sampling
-steps needed since the learned path is already close to straight.
+than DDPM's noise-schedule/epsilon-prediction setup, so fewer sampling
+steps are needed because the learned path is already close to straight.
 
 ## Files
 
