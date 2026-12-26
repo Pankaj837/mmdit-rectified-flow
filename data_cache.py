@@ -5,12 +5,13 @@ as .pt shards. Run this once at the start of a Kaggle session (~30-60 min
 for ~5-13k images), then `train.py` never touches the VAE or CLIP again.
 
 Usage (Kaggle):
-    python data_cache.py --dataset lambdalabs/pokemon-blip-captions \
+    python data_cache.py --dataset reach-vb/pokemon-blip-captions \
         --out /kaggle/working/cache --image_size 256
 
 The dataset must have an `image` column and a `text` (or `caption`)
-column. If `lambdalabs/pokemon-blip-captions` is unavailable on the Hub,
-pass any mirror with the same columns via `--dataset`.
+column. The default is the public mirror `reach-vb/pokemon-blip-captions`
+(the original `lambdalabs/pokemon-blip-captions` is no longer public); pass
+any dataset with the same columns via `--dataset`.
 
 Why cache instead of encoding on-the-fly:
     Running a full VAE forward pass every training step is the single
@@ -113,7 +114,7 @@ def encode_split(split_ds, vae, tokenizer, text_encoder, tfm, batch_size, device
 
 def main():
     ap = argparse.ArgumentParser(description="Cache frozen SD-VAE latents + CLIP text embeddings to train.pt / val.pt.")
-    ap.add_argument("--dataset", default="lambdalabs/pokemon-blip-captions")
+    ap.add_argument("--dataset", default="reach-vb/pokemon-blip-captions")
     ap.add_argument("--out", default="/kaggle/working/cache")
     ap.add_argument("--image_size", type=int, default=256)
     ap.add_argument("--batch_size", type=int, default=32)

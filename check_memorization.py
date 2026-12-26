@@ -3,7 +3,7 @@ Does the model generate new images, or replay training images?
 
 For every validation caption the script samples one latent and finds its nearest training latent, using the L2
 distance divided by the mean norm of the training latents (0 = identical). The same distance for the *real*
-validation latents shows how close a genuinely different image usually gets: samples far below that are copies.
+validation latents shows how close a different (not copied) image usually gets: samples far below that are copies.
 
 It also lists validation captions that appear word for word in the training set. The split is made by image, so
 repeated captions end up on both sides, and those prompts do not test generalisation.

@@ -58,7 +58,7 @@ steps needed since the learned path is already close to straight.
 | `check_memorization.py`    | are samples new, or copies of training images?                           |
 | `tests/`                   | fast CPU-only pytest suite (tiny configs, random tensors, no downloads)  |
 | `eval/`                    | loss curve and CFG-sweep grids (original run; `retrained/` for the new one) |
-| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                |
+| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and interpretation                       |
 
 ## Run order
 
@@ -99,8 +99,9 @@ scripts), `--no_wandb` / `--num_workers` / `--grad_accum` (`train.py`),
 run any script with `--help` for the full list.
 
 `data_cache.py` expects a Hugging Face dataset with an `image` column and a
-`text` (or `caption`) column. The default, `lambdalabs/pokemon-blip-captions`,
-is no longer public, so pass a mirror with the same columns via `--dataset`.
+`text` (or `caption`) column. The default is the public mirror
+`reach-vb/pokemon-blip-captions`, because the original `lambdalabs/pokemon-blip-captions`
+is no longer public; pass any dataset with the same columns via `--dataset`.
 
 ### Changes since the original run
 
