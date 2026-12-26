@@ -88,7 +88,7 @@ The retrained weights are not released, because the model can reproduce copyrigh
   held out → 41 val captions), frozen SD-VAE latents (32×32×4) + frozen
   CLIP-ViT-L/14 text embeddings, cached once.
 - **Compute:** Single Kaggle T4, free tier, no paid compute. Trained
-  20,000 steps total (resumed from step 7,500 to 20,000 in this session).
+  20,000 steps total (resumed from step 7,500 and continued to 20,000).
 
 ## Training
 

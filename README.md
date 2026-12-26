@@ -58,7 +58,7 @@ steps needed since the learned path is already close to straight.
 | `check_memorization.py`    | are samples new, or copies of training images?                           |
 | `tests/`                   | fast CPU-only pytest suite (tiny configs, random tensors, no downloads)  |
 | `eval/`                    | loss curve and CFG-sweep grids (original run; `retrained/` for the new one) |
-| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and honest interpretation                |
+| [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and interpretation                       |
 
 ## Run order
 
