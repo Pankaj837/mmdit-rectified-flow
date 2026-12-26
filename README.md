@@ -93,7 +93,7 @@ python train.py --cache_dir cache --out_dir run1 --resume run1/ckpt.pt --batch_s
     --steps 20000 --ema_warmup --no_wandb --num_workers 0
 ```
 
-Useful extra flags: `--seed` (all three
+Useful extra flags: `--seed` (all five
 scripts), `--no_wandb` / `--num_workers` / `--grad_accum` (`train.py`),
 `--cfg_scales` / `--clip_cfg_scale` / `--num_steps` (`sample_eval.py`);
 run any script with `--help` for the full list.
