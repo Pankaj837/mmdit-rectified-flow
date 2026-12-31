@@ -14,8 +14,9 @@ DiT-with-cross-attention:
 
 Conditioning: timestep embedding + pooled CLIP text embedding are summed
 into one vector `c`, which drives AdaLN-Zero modulation in both streams
-(so the velocity output is conditioned on the caption + noise level
-exactly as in SD3/Flux).
+(so the velocity output is conditioned on the caption + noise level).
+SD3 does the same with more text encoders; see "Differences from SD3" in
+the README.
 """
 
 import math

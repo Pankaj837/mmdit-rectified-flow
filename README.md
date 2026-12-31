@@ -26,9 +26,9 @@ decisions below.
 - Correct classifier-free guidance implementation, both at training time
   (learned null embedding + caption dropout) and inference time (Euler
   CFG sampler).
-- The ability to diagnose _why_ a model's outputs look the way they do:
-  quantitative tests that separate broken conditioning, too little data and
-  memorised training images, not just eyeballing samples.
+- Measuring what a model does instead of only looking at samples: whether it
+  reacts to the caption, whether it copies training images, and how its
+  CLIP-score compares with random and with real images.
 
 ## Architecture
 
@@ -36,13 +36,20 @@ Frozen SD-VAE (256×256×3 → 32×32×4 latents) + frozen CLIP text encoder
 feed a from-scratch MMDiT: image and text tokens each get their own
 QKV/MLP/AdaLN weights (two full transformer streams), concatenated for
 one joint self-attention op per block, then split back apart. Unlike
-plain cross-attention conditioning, text tokens are updated at every
-layer, SD3's claimed improvement over earlier DiT-style designs.
+plain cross-attention conditioning, text tokens are updated too, SD3's
+claimed improvement over earlier DiT-style designs. (In the last block the
+updated text is not used any more, so about 2% of the weights do nothing.)
 
 Rectified Flow trains the model to predict a constant velocity field
 along the straight line between noise and data (`z_1 - z_0`), rather
-than DDPM's noise-schedule/epsilon-prediction setup, so fewer sampling
-steps are needed because the learned path is already close to straight.
+than DDPM's noise-schedule/epsilon-prediction setup. Only the training
+paths are straight: the model learns the average velocity of all lines through
+a point, so its sampling paths still bend. All samples here use 30 Euler steps;
+fewer were not tested.
+
+**Differences from SD3:** timesteps are uniform (SD3 favours the middle ones,
+"logit-normal sampling"); one CLIP-L text encoder instead of CLIP-L, CLIP-G and
+T5; a 4-channel VAE instead of 16; no normalisation of queries and keys.
 
 ## Files
 
@@ -56,6 +63,7 @@ steps are needed because the learned path is already close to straight.
 | `sample_eval.py`           | CFG-scale sweep grids + CLIP-score, also without captions seen in training |
 | `diagnose_conditioning.py` | how much the predicted velocity depends on the caption                   |
 | `check_memorization.py`    | are samples new, or copies of training images?                           |
+| `clip_baselines.py`        | CLIP-score of random and of real images, to compare with                 |
 | `tests/`                   | fast CPU-only pytest suite (tiny configs, random tensors, no downloads)  |
 | `eval/`                    | loss curve and CFG-sweep grids (original run; `retrained/` for the new one) |
 | [`RESULTS.md`](RESULTS.md) | full write-up: numbers, images, and interpretation                       |
@@ -82,6 +90,7 @@ python sample_eval.py --ckpt run1/ckpt.pt --cache_dir cache --out_dir eval
 # 5. Does the model use the caption? Does it copy training images?
 python diagnose_conditioning.py --ckpt run1/ckpt.pt --cache_dir cache
 python check_memorization.py --ckpt run1/ckpt.pt --cache_dir cache
+python clip_baselines.py
 ```
 
 Both runs in [RESULTS.md](RESULTS.md) used an effective batch of 64 and 20,000
@@ -144,19 +153,25 @@ batch size as the original Kaggle run:
 | --- | ---: | ---: |
 | CLIP-score, 41 validation captions | 0.223 | **0.256** |
 | CLIP-score, the 35 captions not seen in training | not measured | **0.253** |
+| *For comparison: random training images / the real images (35 captions)* | 0.224 / 0.285 | 0.224 / 0.285 |
 
 ![retrained samples, cfg=5](eval/retrained/cfg_5.png)
 
 - **Better aligned with the caption, still not good.** Samples for new
   captions have the right colours and clean outlines but no clear subject.
-  Well-aligned models score 0.28-0.35.
+  The score is about halfway between random images and the real ones. The
+  original run scored no better than random images.
 - **It memorises.** Six validation captions also occur word for word in the
   training set, and for all six the model reproduces the training image almost
   exactly. For the 35 new captions it produced no such copies. (Two near-copies
   are left out of the grid above.)
-- **The caption is used.** Replacing it with the null caption changes the
-  predicted velocity by 37-102%, depending on the timestep, so weak images come
-  from too little data (about 800 images), not from broken conditioning.
+- **The caption is not ignored.** Replacing it with the null caption changes the
+  predicted velocity a lot, and captions seen in training bring back their own
+  image. That does not prove that new captions are understood. The most likely
+  reason for the weak images is the small dataset (about 800 images), but no
+  other size was tried.
+- **It overfits.** On validation images close to the end of the path, the
+  prediction is about as wrong as predicting zero (see [RESULTS.md](RESULTS.md)).
 
 Full numbers, protocol, and the original run: **[RESULTS.md](RESULTS.md)**.
 
@@ -198,7 +213,7 @@ Default config (hidden_size=384, depth=12, heads=6) → 65.1M params.
 
 ## One-line summary
 
-> Built a text-conditioned latent Diffusion Transformer (MMDiT architecture) trained with Rectified Flow, mirroring the SD3/Flux training recipe, using a frozen VAE for latent compression to fit large-scale training under constrained compute.
+> Built a text-conditioned latent Diffusion Transformer (MMDiT architecture) trained with Rectified Flow, following the design of SD3 on a small scale, using a frozen VAE for latent compression to fit large-scale training under constrained compute.
 
 ## License
 

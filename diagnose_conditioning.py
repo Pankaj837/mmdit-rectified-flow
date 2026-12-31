@@ -7,9 +7,8 @@ with the real caption, v_cond, against its velocity with the learned null captio
 
     ratio = mean_i ||v_cond_i - v_uncond_i|| / mean_i ||v_cond_i||
 
-with per-sample L2 norms over the 4x32x32 latent. A ratio near 0 means the caption is ignored; a large ratio
-means the text conditioning really steers the prediction. If guided samples barely change with the CFG scale
-while this ratio is large, the model uses the caption but has not learned to turn it into visual structure.
+with per-sample L2 norms over the 4x32x32 latent. A ratio near 0 means the caption is ignored. A large ratio only
+means that the prediction reacts to having a caption, not that it reacts correctly.
 
 Usage:
     python diagnose_conditioning.py --ckpt run1/ckpt.pt --cache_dir cache

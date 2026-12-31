@@ -9,7 +9,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["data_cache", "dataset", "model", "rf", "sample_eval", "train"]
+known-first-party = ["check_memorization", "data_cache", "dataset", "model", "rf", "sample_eval", "train"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

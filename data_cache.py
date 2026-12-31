@@ -59,7 +59,7 @@ def encode_images(vae, pixel_values, device, dtype):
 @torch.no_grad()
 def encode_text(tokenizer, text_encoder, captions, device, dtype):
     """Returns full token sequence (for MMDiT text stream) + pooled embedding
-    (for AdaLN vector conditioning), matching SD3's use of CLIP."""
+    (for AdaLN vector conditioning). SD3 uses the second-to-last hidden states; this is the last."""
     tok = tokenizer(
         captions,
         padding="max_length",
