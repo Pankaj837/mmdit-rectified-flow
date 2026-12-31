@@ -53,7 +53,7 @@ def test_warmup_lambda():
     assert train.warmup_lambda(0)(0) == 1.0
 
 
-def test_train_then_resume_continues_exactly(cache_dir, tmp_path):
+def test_resume_continues_step_count_and_learning_rate(cache_dir, tmp_path):
     out = tmp_path / "run"
     train.main(_cli(cache_dir, out, 3))
     ckpt = _load(out / "ckpt.pt")

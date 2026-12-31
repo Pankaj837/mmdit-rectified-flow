@@ -1,6 +1,7 @@
 """
-Rectified Flow (Liu et al., "Flow Straight and Fast"; this is the exact
-objective SD3/Flux train with, in place of DDPM's epsilon-prediction).
+Rectified Flow (Liu et al., "Flow Straight and Fast"; SD3/Flux use the same
+velocity target in place of DDPM's epsilon-prediction, but SD3 draws t from a
+logit-normal distribution instead of the uniform one used here).
 
 Forward (noising) process: for real latent z_1 and noise z_0 ~ N(0,I),
     z_t = (1 - t) * z_0 + t * z_1,      t ~ U(0,1)
@@ -11,8 +12,8 @@ and the loss is plain MSE between predicted and target velocity — no
 noise schedule, no beta tables, no SNR weighting to tune.
 
 Sampling integrates the learned velocity field from t=0 (noise) to t=1
-(data) with a simple Euler solver. Because the training trajectories are
-straight lines, RF needs far fewer sampling steps than a typical DDPM.
+(data) with a simple Euler solver. The training paths are straight lines, but
+the learned field is their average, so the sampling paths still bend.
 """
 
 import torch

@@ -19,8 +19,18 @@ public.
 | CLIP-score, the 35 captions not seen in training (mean) | not measured | **0.253** |
 
 Both runs use the same 41 captions but different sampling noise, and 41 is a small sample, so read this as a
-clear improvement rather than a precise one. It is still below the 0.28-0.35 typical of well-aligned
-text-to-image output. The training loss averaged 0.120 over the last 1,000 steps.
+clear improvement rather than a precise one. The training loss averaged 0.120 over the last 1,000 steps.
+
+What the score means here (`clip_baselines.py`, same CLIP model and captions, no generated images):
+
+| Images scored against the captions | all 41 | 35 new |
+| --- | ---: | ---: |
+| Random training images | 0.225 | 0.224 |
+| **Retrained model** | **0.256** | **0.253** |
+| The real validation images | 0.281 | 0.285 |
+
+The retrained model is about halfway between random and real. The original run (0.223) scored no better than random
+images. Several things were fixed between the two runs, so the gain cannot be credited to one of them.
 
 ### The model memorises training images
 
@@ -36,7 +46,7 @@ compares every sample with its nearest training latent (relative L2 distance, 0 
 
 - Given a caption it was trained on, the model reproduces that training image almost exactly. With about 800
   images seen roughly 1,600 times each, that is what a 65M-parameter model does.
-- For new captions it does not copy, but it does not draw well either: the samples have plausible colours and
+- For new captions it made no near-exact copy (the test only finds those), but it does not draw well either: the samples have plausible colours and
   clean outlines without a clear subject.
 - One new caption ("a butterfly with a flag on it's wings") gives a crisp image at distance 0.387, closer than any
   real validation image. It is a near-copy of a similar training image.
@@ -64,8 +74,19 @@ the 41 validation latents:
 | 0.5 | 76.98 | 104.34 | 73.8% |
 | 0.9 | 189.28 | 185.45 | 102.1% |
 
-The caption changes the prediction strongly, and more so near the end of sampling, so weak images are not caused by
-ignored conditioning. This script was written after the original run. Its exact protocol (noise, norm, averaging) may
+What this shows, and what it does not:
+
+- The caption is not ignored. The ratio cannot show more than that: a model that only notices *whether* there is a
+  caption, or that learned wrong captions, would also score high. A better test compares the error against the true
+  velocity with the right, a shuffled and no caption. The weights of this run were not kept, so it was not done.
+- The rising ratio does not mean that the caption matters more near the end. The model's guess of the clean image is
+  `z_t + (1 - t) v`, so the caption changes that guess by `(1 - t)` times the first column: 30, 38 and 19. That is
+  least at t = 0.9.
+- **At t = 0.9 the predictions are badly wrong.** The true velocity has a norm of about 93 on these latents, the
+  predicted one 185. The error is therefore at least 92 on average (a mean squared error of 2.1 or more, against 0.12
+  in training), about as bad as predicting zero. The model has overfitted the training images.
+
+This script was written after the original run. Its exact protocol (noise, norm, averaging) may
 differ from the one behind the original table below, so the two tables should not be compared line by line.
 
 ### Not published
@@ -76,6 +97,11 @@ The retrained weights are not released, because the model can reproduce copyrigh
 
 # Original run (Kaggle, 2026)
 
+> The numbers are kept as they were reported. **The conclusion below, that the pipeline had no defect, was wrong.** About 13%
+> of the EMA weights used for sampling were still the random initialization, and the learning-rate warmup restarted on
+> resume. The conditioning diagnostic did not notice either. With both fixed, the same data and number of steps gave a
+> CLIP-score of 0.256 instead of 0.223.
+
 ## Setup
 
 - **Architecture:** MMDiT-lite (dual-stream image/text transformer, joint
@@ -83,7 +109,7 @@ The retrained weights are not released, because the model can reproduce copyrigh
   hidden_size=384, depth=12, heads=6.
 - **Training method:** Rectified Flow (straight-line noise→data
   interpolation, velocity prediction), matching the SD3/Flux training
-  objective.
+  target (with uniform timesteps, unlike SD3).
 - **Data:** `lambdalabs/pokemon-blip-captions`, ~820 images total (5%
   held out → 41 val captions), frozen SD-VAE latents (32×32×4) + frozen
   CLIP-ViT-L/14 text embeddings, cached once.
@@ -93,8 +119,10 @@ The retrained weights are not released, because the model can reproduce copyrigh
 ## Training
 
 Loss dropped from 0.139 (step 7,500) to a final 0.103 (step 19,950), min
-0.101 at step 18,650 — smooth, monotonic convergence with no divergence
-or instability. At batch_size=64 this represents roughly 1,500+ epochs
+0.101 at step 18,650. The curve is not smooth: after the resume the loss
+fell to 0.115, rose to 0.146 at about step 8,550 and needed until step
+12,000 to come back, probably because the learning-rate warmup restarted.
+At batch_size=64 this represents roughly 1,500+ epochs
 over the ~780-image training set, i.e. the model saw the same small
 image set an extreme number of times rather than a large, diverse corpus
 once.
@@ -118,9 +146,8 @@ increases.
 ## Quantitative results
 
 **CLIP-score** (cosine similarity, image↔caption) over 41 held-out
-captions: mean **0.223**, median 0.220, range [0.13–0.30]. For
-reference, well-aligned text-to-image output typically scores 0.28–0.35;
-this sits in weak/inconsistent-alignment territory.
+captions: mean **0.223**, median 0.220, range [0.13–0.30]. Random training
+images score 0.225 (measured later), so this is no better than chance.
 
 **Text-conditioning strength diagnostic**
 (from a script used in the original Kaggle session, which was not kept;
@@ -170,7 +197,7 @@ at this scale, not a defect.
 - Cache `latent_dist.mean()` instead of `.sample()`, or re-cache with a
   fresh seed periodically, for latent-level augmentation on a small
   dataset.
-- Train past 20k steps — the loss curve was still decreasing with no
-  sign of plateau at cutoff.
+- ~~Train past 20k steps~~: withdrawn. The retrained run shows that the model
+  memorises these images, so more steps on them would not help.
 - Use a larger/more diverse dataset — ~820 images is the binding
   constraint identified above, not the architecture or training loop.
